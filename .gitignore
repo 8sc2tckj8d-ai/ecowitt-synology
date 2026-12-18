@@ -1,0 +1,4 @@
+# Secrets et donnees locales : jamais dans le depot
+config/*.env
+donnees/
+__pycache__/
