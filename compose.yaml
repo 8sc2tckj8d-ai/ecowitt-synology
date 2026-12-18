@@ -1,0 +1,100 @@
+# Station meteo Ecowitt sur Synology : collecte, stockage et visualisation.
+# Documentation : docs/meteo/README.md
+#
+# Securite : seuls le recepteur (8787, pour la passerelle Ecowitt) et Grafana
+# (3000) sont publies sur le reseau local. InfluxDB n'est joignable que par
+# les autres conteneurs du projet. Ne creer aucune redirection de port sur la
+# box ni aucun acces QuickConnect / proxy inverse vers ces ports.
+#
+# Journaux : aucun pilote impose. Le pilote par defaut de Container Manager
+# (rotation geree par DSM) est le seul affiche dans l'onglet Journal.
+
+services:
+  recepteur:
+    image: python:3.13-alpine
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    env_file:
+      - ./config/recepteur.env
+    environment:
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_DB: meteo
+      INFLUX_USER: recepteur
+      TZ: Europe/Paris
+    volumes:
+      - ./donnees:/donnees
+      - ./recepteur:/app:ro
+    working_dir: /app
+    command: ["python", "-u", "/app/recepteur.py"]
+    mem_limit: 128m
+
+  influxdb:
+    image: influxdb:2.7.12-alpine
+    restart: unless-stopped
+    # Copie les scripts d'initialisation en les rendant executables : un depot
+    # par File Station ou une archive ZIP ne conserve pas le droit d'execution.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        mkdir -p /docker-entrypoint-initdb.d &&
+        cp /init/*.sh /docker-entrypoint-initdb.d/ &&
+        chmod 755 /docker-entrypoint-initdb.d/*.sh &&
+        exec /entrypoint.sh influxd
+    # Aucun port publie : acces reserve au reseau interne du projet.
+    env_file:
+      - ./config/influxdb.env
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_ORG: maison
+      DOCKER_INFLUXDB_INIT_BUCKET: meteo
+      INFLUXD_REPORTING_DISABLED: "true"
+      TZ: Europe/Paris
+    volumes:
+      - influxdb-donnees:/var/lib/influxdb2
+      - influxdb-config:/etc/influxdb2
+      - ./influxdb/init:/init:ro
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    mem_limit: 1g
+
+  grafana:
+    image: grafana/grafana-oss:12.4.3
+    restart: unless-stopped
+    depends_on:
+      influxdb:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    env_file:
+      - ./config/grafana.env
+    environment:
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_ALLOW_ORG_CREATE: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_SECURITY_COOKIE_SAMESITE: strict
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_USERS_DEFAULT_LANGUAGE: fr-FR
+      GF_DATE_FORMATS_DEFAULT_TIMEZONE: Europe/Paris
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/tableaux/meteo.json
+      TZ: Europe/Paris
+    volumes:
+      - grafana-donnees:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/tableaux:/etc/grafana/tableaux:ro
+    mem_limit: 512m
+
+volumes:
+  influxdb-donnees:
+  influxdb-config:
+  grafana-donnees:
