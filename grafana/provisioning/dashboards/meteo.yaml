@@ -1,0 +1,10 @@
+apiVersion: 1
+
+providers:
+  - name: Meteo
+    folder: Meteo
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/tableaux
